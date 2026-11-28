@@ -406,6 +406,7 @@ button.small:disabled{opacity:.45;cursor:default}
   }
   function beforePod(){
     if(current||hls||audio.getAttribute("src"))stop();
+    lastId=null;render();
     document.getElementById("nowName").textContent="Podcast · The NewsWorthy";
   }
   function playPod(){
