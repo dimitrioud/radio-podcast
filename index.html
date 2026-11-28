@@ -54,6 +54,8 @@ h1{font-family:var(--display);font-weight:800;font-size:2.1rem;letter-spacing:.0
 .list{display:grid;gap:10px;margin:0;padding:0;list-style:none}
 .st{background:var(--card);border:1px solid var(--line);border-radius:10px}
 .st.on{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
+.st.last{border-color:var(--accent);border-style:dashed}
+.tag{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid var(--accent);border-radius:99px;color:var(--accent);font-size:.72rem;font-weight:600;letter-spacing:.04em;vertical-align:middle;white-space:nowrap}
 .row{display:grid;grid-template-columns:78px 1fr auto;align-items:center;gap:12px;width:100%;
   padding:12px 14px;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;min-height:68px}
 .freq{font-family:var(--display);font-weight:800;font-size:2rem;line-height:1;font-variant-numeric:tabular-nums}
@@ -119,6 +121,7 @@ button.small:disabled{opacity:.45;cursor:default}
   </section>
 
   <audio id="player" preload="none"></audio>
+  <audio id="keep" loop preload="auto"></audio>
 </div>
 
 <script>
@@ -138,7 +141,8 @@ button.small:disabled{opacity:.45;cursor:default}
   function urlOf(s){return store[s.id]||s.stream||"";}
   function save(){try{localStorage.setItem("cy-radio-streams",JSON.stringify(store));}catch(e){}}
 
-  var audio=document.getElementById("player"), list=document.getElementById("list");
+  var audio=document.getElementById("player"), list=document.getElementById("list"),
+      keep=document.getElementById("keep"), keepTimer=null;
   var current=null, lastId=null, paused=false, msg={}, hls=null, token=0;
 
   var PLAY='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
@@ -182,8 +186,14 @@ button.small:disabled{opacity:.45;cursor:default}
       b.setAttribute("aria-label",(on?"Διακοπή ":"Ακρόαση ")+s.name);
       b.innerHTML='<span class="freq">'+s.freq.toFixed(1)+'</span><span><span class="name"></span><br><span class="note"></span></span><span class="act">'+(on?STOP:PLAY)+'</span>';
       b.querySelector(".name").textContent=s.name;
+      var tagText=(current===s.id&&paused)?"Σε παύση":((!on&&lastId===s.id)?"Τελευταίος":"");
+      if(tagText){
+        var tg=document.createElement("span");tg.className="tag";tg.textContent=tagText;
+        b.querySelector(".name").appendChild(tg);
+        li.classList.add("last");
+      }
       b.querySelector(".note").textContent=s.note;
-      b.addEventListener("click",function(){if(current===s.id&&!paused)stop();else play(s);});
+      b.addEventListener("click",function(){if(current===s.id&&!paused)pauseStation();else play(s);});
       li.appendChild(b);
 
       var m=msg[s.id];
@@ -230,8 +240,8 @@ button.small:disabled{opacity:.45;cursor:default}
     if(hls){try{hls.destroy();}catch(e){}hls=null;}
     audio.pause();audio.removeAttribute("src");audio.load();
   }
-  function stop(){halt();current=null;paused=false;msg={};setDial(null);render();}
-  function fail(s){halt();current=null;paused=false;msg={};msg[s.id]={t:"Το stream δεν παίζει εδώ.",links:true};render();}
+  function stop(){keepStop();halt();current=null;paused=false;msg={};setDial(null);render();}
+  function fail(s){keepStop();halt();current=null;paused=false;msg={};msg[s.id]={t:"Το stream δεν παίζει εδώ.",links:true};render();}
 
   function loadHls(cb){
     if(window.Hls){cb(Hls.isSupported());return;}
@@ -281,13 +291,41 @@ button.small:disabled{opacity:.45;cursor:default}
     var n=(i+d+STATIONS.length)%STATIONS.length;
     play(STATIONS[n]);
   }
-  // Παύση από ακουστικά/αυτοκίνητο: κρατά τη ροή και τον έλεγχο πολυμέσων ενεργούς, ώστε το επόμενο πάτημα να φτάνει εδώ.
+  // Σιωπή 10 δευτερολέπτων σε βρόχο. Κρατά ενεργό τον έλεγχο πολυμέσων του Android όσο ο σταθμός είναι σε παύση,
+  // ώστε το κουμπί των ακουστικών/αυτοκινήτου να φτάνει στην εφαρμογή. Δεν κατεβάζει δεδομένα.
+  var silenceUrl=null;
+  function silence(){
+    if(silenceUrl)return silenceUrl;
+    var rate=8000,n=rate*10,buf=new ArrayBuffer(44+n),v=new DataView(buf);
+    function str(o,t){for(var i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));}
+    str(0,"RIFF");v.setUint32(4,36+n,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);
+    v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate,true);
+    v.setUint16(32,1,true);v.setUint16(34,8,true);str(36,"data");v.setUint32(40,n,true);
+    for(var i=0;i<n;i++)v.setUint8(44+i,128);
+    silenceUrl=URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
+    return silenceUrl;
+  }
+  function keepStart(){
+    try{
+      if(!keep.getAttribute("src"))keep.src=silence();
+      var p=keep.play();if(p&&p.catch)p.catch(function(){});
+    }catch(e){}
+    clearTimeout(keepTimer);
+    keepTimer=setTimeout(function(){if(paused)stop();},10*60*1000);
+  }
+  function keepStop(){clearTimeout(keepTimer);try{keep.pause();}catch(e){}}
+
+  // Παύση από ακουστικά, αυτοκίνητο ή οθόνη: ο σταθμός σταματά, η σύνδεση πολυμέσων μένει ενεργή για 10 λεπτά.
   function pauseStation(){
     if(!current)return;
-    audio.pause();paused=true;msg={};render();
-    try{navigator.mediaSession.playbackState="paused";}catch(e){}
+    keepStart();halt();
+    paused=true;msg={};render();
+    var ps=STATIONS.filter(function(x){return x.id===current;})[0];
+    if(ps)document.getElementById("nowName").textContent="Σε παύση · "+ps.name;
   }
+  function onPause(){if(paused)resume();else pauseStation();}
   function resume(){
+    if(current&&!paused&&!audio.paused)return;
     var s=STATIONS.filter(function(x){return x.id===lastId;})[0]||STATIONS[0];
     play(s);
   }
@@ -295,7 +333,7 @@ button.small:disabled{opacity:.45;cursor:default}
     try{
       var ms=navigator.mediaSession;
       ms.setActionHandler("play",resume);
-      ms.setActionHandler("pause",pauseStation);
+      ms.setActionHandler("pause",onPause);
       ms.setActionHandler("stop",stop);
       ms.setActionHandler("nexttrack",function(){step(1);});
       ms.setActionHandler("previoustrack",function(){step(-1);});
@@ -303,6 +341,7 @@ button.small:disabled{opacity:.45;cursor:default}
   }
 
   audio.addEventListener("playing",function(){
+    keepStop();
     if(current&&msg[current]&&!msg[current].links){delete msg[current];render();}
   });
   audio.addEventListener("error",function(){
