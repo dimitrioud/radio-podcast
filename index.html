@@ -139,7 +139,7 @@ button.small:disabled{opacity:.45;cursor:default}
   function save(){try{localStorage.setItem("cy-radio-streams",JSON.stringify(store));}catch(e){}}
 
   var audio=document.getElementById("player"), list=document.getElementById("list");
-  var current=null, lastId=null, msg={}, hls=null, token=0;
+  var current=null, lastId=null, paused=false, msg={}, hls=null, token=0;
 
   var PLAY='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
   var STOP='<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>';
@@ -175,7 +175,7 @@ button.small:disabled{opacity:.45;cursor:default}
   function render(){
     list.innerHTML="";
     STATIONS.forEach(function(s){
-      var on=current===s.id;
+      var on=current===s.id&&!paused;
       var li=document.createElement("li");li.className="st"+(on?" on":"");
       var b=document.createElement("button");b.className="row";b.type="button";
       b.setAttribute("aria-pressed",on?"true":"false");
@@ -183,7 +183,7 @@ button.small:disabled{opacity:.45;cursor:default}
       b.innerHTML='<span class="freq">'+s.freq.toFixed(1)+'</span><span><span class="name"></span><br><span class="note"></span></span><span class="act">'+(on?STOP:PLAY)+'</span>';
       b.querySelector(".name").textContent=s.name;
       b.querySelector(".note").textContent=s.note;
-      b.addEventListener("click",function(){if(current===s.id)stop();else play(s);});
+      b.addEventListener("click",function(){if(current===s.id&&!paused)stop();else play(s);});
       li.appendChild(b);
 
       var m=msg[s.id];
@@ -230,8 +230,8 @@ button.small:disabled{opacity:.45;cursor:default}
     if(hls){try{hls.destroy();}catch(e){}hls=null;}
     audio.pause();audio.removeAttribute("src");audio.load();
   }
-  function stop(){halt();current=null;msg={};setDial(null);render();}
-  function fail(s){halt();current=null;msg={};msg[s.id]={t:"Το stream δεν παίζει εδώ.",links:true};render();}
+  function stop(){halt();current=null;paused=false;msg={};setDial(null);render();}
+  function fail(s){halt();current=null;paused=false;msg={};msg[s.id]={t:"Το stream δεν παίζει εδώ.",links:true};render();}
 
   function loadHls(cb){
     if(window.Hls){cb(Hls.isSupported());return;}
@@ -265,7 +265,7 @@ button.small:disabled{opacity:.45;cursor:default}
     current=s.id;msg={};msg[s.id]={t:"Σύνδεση…",links:false};
     setDial(s);render();
     start(url,my,s);
-    lastId=s.id;
+    lastId=s.id;paused=false;
     try{
       if("mediaSession" in navigator){
         navigator.mediaSession.metadata=new MediaMetadata({title:s.name,artist:s.freq.toFixed(1)+" FM",album:"Ράδιο Κύπρου"});
@@ -281,6 +281,12 @@ button.small:disabled{opacity:.45;cursor:default}
     var n=(i+d+STATIONS.length)%STATIONS.length;
     play(STATIONS[n]);
   }
+  // Παύση από ακουστικά/αυτοκίνητο: κρατά τη ροή και τον έλεγχο πολυμέσων ενεργούς, ώστε το επόμενο πάτημα να φτάνει εδώ.
+  function pauseStation(){
+    if(!current)return;
+    audio.pause();paused=true;msg={};render();
+    try{navigator.mediaSession.playbackState="paused";}catch(e){}
+  }
   function resume(){
     var s=STATIONS.filter(function(x){return x.id===lastId;})[0]||STATIONS[0];
     play(s);
@@ -289,7 +295,7 @@ button.small:disabled{opacity:.45;cursor:default}
     try{
       var ms=navigator.mediaSession;
       ms.setActionHandler("play",resume);
-      ms.setActionHandler("pause",stop);
+      ms.setActionHandler("pause",pauseStation);
       ms.setActionHandler("stop",stop);
       ms.setActionHandler("nexttrack",function(){step(1);});
       ms.setActionHandler("previoustrack",function(){step(-1);});
